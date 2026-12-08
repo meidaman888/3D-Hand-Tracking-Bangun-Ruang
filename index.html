@@ -1,0 +1,1121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Bangun Ruang Interaktif | Three.js + MediaPipe</title>
+    <!-- Tailwind CSS for modern, clean UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & JetBrains Mono -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <!-- Three.js r128 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- MediaPipe Hands & Drawing Utilities -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background-color: #090d16;
+            user-select: none;
+        }
+        #three-canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            cursor: grab;
+        }
+        #three-canvas:active {
+            cursor: grabbing;
+        }
+        /* Mirror the webcam video & overlay for natural interaction */
+        .mirror-transform {
+            transform: scaleX(-1);
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.72);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+        }
+    </style>
+</head>
+<body class="text-slate-100 antialiased">
+
+    <!-- Main 3D Canvas Container -->
+    <div id="canvas-container" class="fixed inset-0 z-0"></div>
+
+    <!-- Top Instructions & Status Panel -->
+    <header class="fixed top-4 left-4 right-4 z-20 flex flex-col lg:flex-row items-center justify-between gap-3 pointer-events-none">
+        <!-- Shape Selector Dropdown / Quick Pill -->
+        <div class="glass-panel rounded-2xl px-3.5 py-2 shadow-xl border border-slate-700/80 pointer-events-auto flex items-center gap-2 self-start lg:self-auto">
+            <span class="text-xs font-semibold text-slate-400">Bangun Ruang:</span>
+            <select id="shape-select" class="bg-slate-900/90 text-sky-300 text-xs sm:text-sm font-bold rounded-xl px-3 py-1.5 border border-slate-700 focus:outline-none focus:border-sky-400 cursor-pointer">
+                <option value="kubus">1. Kubus (Cube)</option>
+                <option value="balok">2. Balok (Cuboid)</option>
+                <option value="limas">3. Limas Segi Empat (Pyramid)</option>
+                <option value="prisma">4. Prisma Segitiga (Triangular Prism)</option>
+                <option value="tabung">5. Tabung (Cylinder)</option>
+                <option value="kerucut">6. Kerucut (Cone)</option>
+                <option value="bola">7. Bola (Sphere)</option>
+            </select>
+        </div>
+
+        <div class="glass-panel rounded-2xl px-5 py-3 shadow-2xl flex flex-col sm:flex-row items-center justify-between gap-3 pointer-events-auto max-w-3xl w-full lg:w-auto">
+            <div class="flex items-center gap-3">
+                <span id="status-dot" class="w-3 h-3 rounded-full bg-amber-400 animate-pulse shrink-0"></span>
+                <p class="text-xs sm:text-sm font-medium tracking-wide text-slate-100 text-center sm:text-left">
+                    <span class="font-bold text-sky-400">Open Hand / Drag:</span> Rotate &nbsp;|&nbsp;
+                    <span class="font-bold text-emerald-400">Pinch / Scroll:</span> Zoom &nbsp;|&nbsp;
+                    <span class="font-bold text-purple-400">Thumbs Up / Dbl-Click:</span> Wireframe
+                </p>
+            </div>
+            <div id="gesture-badge" class="px-3 py-1 rounded-full text-xs font-semibold bg-slate-800/90 border border-slate-700 text-slate-300 shrink-0 transition-colors">
+                Initializing...
+            </div>
+        </div>
+
+        <!-- Top-Right Creator Credit -->
+        <div class="glass-panel rounded-2xl px-4 py-2.5 shadow-xl border border-sky-400/25 pointer-events-auto shrink-0 self-end lg:self-auto">
+            <p class="text-xs sm:text-sm font-semibold tracking-wide text-sky-300 flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-sky-400"></span>
+                Dibuat Mei Mendrofa
+            </p>
+        </div>
+    </header>
+
+    <!-- Bottom Left Telemetry, Geometry Info & Interactive Controls -->
+    <div class="fixed bottom-4 left-4 z-20 flex flex-col gap-2.5 pointer-events-none max-w-xs sm:max-w-sm">
+        <!-- Geometry Properties & Formulas Card -->
+        <div id="geo-info-card" class="glass-panel rounded-2xl px-4 py-3 text-xs text-slate-200 shadow-xl pointer-events-auto border border-slate-700/80 transition-all">
+            <div class="flex items-center justify-between mb-1.5">
+                <h2 id="geo-title" class="text-sm font-bold text-sky-400">Kubus (Cube)</h2>
+                <button id="btn-toggle-info" class="text-[11px] text-slate-400 hover:text-white underline cursor-pointer">Sembunyikan</button>
+            </div>
+            <div id="geo-details" class="space-y-1.5">
+                <div class="grid grid-cols-3 gap-1.5 text-center bg-slate-900/70 rounded-xl p-1.5 font-mono">
+                    <div>
+                        <div class="text-[10px] text-slate-400">Sisi</div>
+                        <div id="geo-sisi" class="font-bold text-amber-300">6</div>
+                    </div>
+                    <div>
+                        <div class="text-[10px] text-slate-400">Rusuk</div>
+                        <div id="geo-rusuk" class="font-bold text-emerald-300">12</div>
+                    </div>
+                    <div>
+                        <div class="text-[10px] text-slate-400">Titik Sudut</div>
+                        <div id="geo-sudut" class="font-bold text-purple-300">8</div>
+                    </div>
+                </div>
+                <div class="text-[11px] font-mono bg-slate-900/50 rounded-lg px-2.5 py-1.5 space-y-0.5 text-slate-300">
+                    <div><span class="text-slate-400">Volume:</span> <span id="geo-vol" class="text-emerald-300 font-semibold">V = s³</span></div>
+                    <div><span class="text-slate-400">Luas:</span> <span id="geo-area" class="text-sky-300 font-semibold">L = 6 × s²</span></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Telemetry & Action Buttons -->
+        <div class="glass-panel rounded-2xl px-4 py-3 text-xs font-mono text-slate-300 space-y-1.5 shadow-lg pointer-events-auto">
+            <div class="flex justify-between gap-6">
+                <span class="text-slate-400">MODE:</span>
+                <span id="telemetry-mode" class="font-bold text-sky-400">SOLID</span>
+            </div>
+            <div class="flex justify-between gap-6">
+                <span class="text-slate-400">SCALE:</span>
+                <span id="telemetry-scale" class="font-bold text-emerald-400">1.00x</span>
+            </div>
+            <div class="flex justify-between gap-6">
+                <span class="text-slate-400">ROTATION:</span>
+                <span id="telemetry-rot" class="text-slate-200">0°, 0°</span>
+            </div>
+            <div class="pt-2 mt-1.5 border-t border-slate-700/70 grid grid-cols-2 gap-1.5 font-sans">
+                <button id="btn-wireframe" class="py-1.5 px-2.5 rounded-lg bg-purple-600/85 hover:bg-purple-500 text-white text-xs font-semibold transition cursor-pointer">
+                    Wireframe
+                </button>
+                <button id="btn-labels" class="py-1.5 px-2.5 rounded-lg bg-sky-600/85 hover:bg-sky-500 text-white text-xs font-semibold transition cursor-pointer">
+                    Titik Sudut: ON
+                </button>
+                <button id="btn-autorotate" class="py-1.5 px-2.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer">
+                    Auto-Putar: ON
+                </button>
+                <button id="btn-reset" class="py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition cursor-pointer">
+                    Reset View
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bottom Right Picture-in-Picture Webcam Feed + Hand Skeleton -->
+    <div id="pip-container" class="fixed bottom-4 right-4 z-20 w-44 h-32 sm:w-64 sm:h-48 rounded-2xl overflow-hidden glass-panel shadow-2xl border border-slate-700/80 transition-all">
+        <!-- Raw Video Element (Hidden, drawn onto canvas or shown mirrored) -->
+        <video id="webcam-video" class="hidden" playsinline></video>
+        <!-- Canvas showing mirrored video + skeleton overlay -->
+        <canvas id="output-canvas" class="w-full h-full object-cover mirror-transform"></canvas>
+        
+        <!-- Camera Status / Permission Overlay -->
+        <div id="camera-overlay" class="absolute inset-0 bg-slate-900/90 flex flex-col items-center justify-center p-3 text-center">
+            <svg class="w-7 h-7 text-sky-400 mb-1.5 animate-bounce" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+            </svg>
+            <p id="camera-msg" class="text-xs font-medium text-slate-200">Requesting Camera Access...</p>
+            <button id="btn-retry-cam" class="hidden mt-2 px-3 py-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold rounded-lg text-xs transition cursor-pointer">
+                Enable Camera
+            </button>
+        </div>
+
+        <!-- Corner Label -->
+        <div class="absolute top-2 left-2.5 px-2 py-0.5 rounded-md bg-black/50 backdrop-blur-sm text-[10px] font-semibold tracking-wider uppercase text-slate-300 pointer-events-none">
+            Hand Tracker
+        </div>
+    </div>
+
+    <!-- Toast Notification for Mode Changes & Alerts -->
+    <div id="toast-box" class="fixed top-20 left-1/2 -translate-x-1/2 z-30 pointer-events-none opacity-0 transition-opacity duration-300">
+        <div id="toast-text" class="px-4 py-2 rounded-xl bg-purple-600/90 text-white text-xs sm:text-sm font-semibold shadow-lg backdrop-blur-md border border-purple-400/30">
+            Wireframe Mode Enabled
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ============================================================================
+         * 1. GLOBAL STATE & CONFIGURATION
+         * ============================================================================
+         */
+        const STATE = {
+            currentShape: 'kubus',
+            targetRotX: 0.45,
+            targetRotY: 0.65,
+            currentRotX: 0.45,
+            currentRotY: 0.65,
+            targetScale: 1.0,
+            currentScale: 1.0,
+            isWireframe: false,
+            showLabels: true,
+            autoRotate: true,
+            lastWireframeToggleTime: 0,
+            wireframeDebounceMs: 1000, // 1-second debounce as requested
+            handDetected: false,
+            activeGesture: 'None',
+            isMouseDragging: false,
+            prevMouseX: 0,
+            prevMouseY: 0
+        };
+
+        // Catalog of 3D Shapes ("Bangun Ruang") with educational metadata & vertex coordinates
+        const SHAPES_DATA = {
+            kubus: {
+                title: 'Kubus (Cube)',
+                sisi: '6 (Persegi)',
+                rusuk: '12',
+                sudut: '8 (A–H)',
+                volume: 'V = s³',
+                area: 'L = 6 × s²',
+                vertices: [
+                    { label: 'A', pos: [-1.2,  1.2,  1.2] },
+                    { label: 'B', pos: [ 1.2,  1.2,  1.2] },
+                    { label: 'C', pos: [ 1.2, -1.2,  1.2] },
+                    { label: 'D', pos: [-1.2, -1.2,  1.2] },
+                    { label: 'E', pos: [-1.2,  1.2, -1.2] },
+                    { label: 'F', pos: [ 1.2,  1.2, -1.2] },
+                    { label: 'G', pos: [ 1.2, -1.2, -1.2] },
+                    { label: 'H', pos: [-1.2, -1.2, -1.2] }
+                ]
+            },
+            balok: {
+                title: 'Balok (Cuboid)',
+                sisi: '6 (Persegi Panjang)',
+                rusuk: '12',
+                sudut: '8 (A–H)',
+                volume: 'V = p × l × t',
+                area: 'L = 2(pl + pt + lt)',
+                vertices: [
+                    { label: 'A', pos: [-1.7,  1.0,  1.1] },
+                    { label: 'B', pos: [ 1.7,  1.0,  1.1] },
+                    { label: 'C', pos: [ 1.7, -1.0,  1.1] },
+                    { label: 'D', pos: [-1.7, -1.0,  1.1] },
+                    { label: 'E', pos: [-1.7,  1.0, -1.1] },
+                    { label: 'F', pos: [ 1.7,  1.0, -1.1] },
+                    { label: 'G', pos: [ 1.7, -1.0, -1.1] },
+                    { label: 'H', pos: [-1.7, -1.0, -1.1] }
+                ]
+            },
+            limas: {
+                title: 'Limas Segi Empat (Square Pyramid)',
+                sisi: '5 (1 Alas + 4 Tegak)',
+                rusuk: '8',
+                sudut: '5 (A–D, T)',
+                volume: 'V = ⅓ × L_alas × t',
+                area: 'L = L_alas + 4 × L_segitiga',
+                vertices: [
+                    { label: 'T', pos: [ 0.0,  1.5,  0.0] },
+                    { label: 'A', pos: [-1.3, -1.1,  1.3] },
+                    { label: 'B', pos: [ 1.3, -1.1,  1.3] },
+                    { label: 'C', pos: [ 1.3, -1.1, -1.3] },
+                    { label: 'D', pos: [-1.3, -1.1, -1.3] }
+                ]
+            },
+            prisma: {
+                title: 'Prisma Segitiga (Triangular Prism)',
+                sisi: '5 (2 Segitiga + 3 Tegak)',
+                rusuk: '9',
+                sudut: '6 (A–F)',
+                volume: 'V = L_alas × t',
+                area: 'L = (2 × L_alas) + (K_alas × t)',
+                vertices: [
+                    { label: 'A', pos: [ 0.0,  1.3,  1.3] },
+                    { label: 'B', pos: [-1.3, -1.1,  1.3] },
+                    { label: 'C', pos: [ 1.3, -1.1,  1.3] },
+                    { label: 'D', pos: [ 0.0,  1.3, -1.3] },
+                    { label: 'E', pos: [-1.3, -1.1, -1.3] },
+                    { label: 'F', pos: [ 1.3, -1.1, -1.3] }
+                ]
+            },
+            tabung: {
+                title: 'Tabung (Cylinder)',
+                sisi: '3 (2 Lingkaran + 1 Selimut)',
+                rusuk: '2 (Lengkung)',
+                sudut: '0',
+                volume: 'V = π × r² × t',
+                area: 'L = 2πr(r + t)',
+                vertices: [
+                    { label: 'O₁', pos: [0.0,  1.35, 0.0] },
+                    { label: 'O₂', pos: [0.0, -1.35, 0.0] },
+                    { label: 'r',  pos: [1.15, 1.35, 0.0] }
+                ]
+            },
+            kerucut: {
+                title: 'Kerucut (Cone)',
+                sisi: '2 (1 Alas + 1 Selimut)',
+                rusuk: '1 (Lengkung)',
+                sudut: '1 (Titik Puncak T)',
+                volume: 'V = ⅓ × π × r² × t',
+                area: 'L = πr(r + s)',
+                vertices: [
+                    { label: 'T', pos: [0.0,  1.45, 0.0] },
+                    { label: 'O', pos: [0.0, -1.25, 0.0] },
+                    { label: 'r', pos: [1.3, -1.25, 0.0] }
+                ]
+            },
+            bola: {
+                title: 'Bola (Sphere)',
+                sisi: '1 (Sisi Lengkung)',
+                rusuk: '0',
+                sudut: '0',
+                volume: 'V = ⁴⁄₃ × π × r³',
+                area: 'L = 4 × π × r²',
+                vertices: [
+                    { label: 'O', pos: [0.0, 0.0, 0.0] },
+                    { label: 'r', pos: [1.45, 0.0, 0.0] }
+                ]
+            }
+        };
+
+        // DOM Elements
+        const container = document.getElementById('canvas-container');
+        const videoElement = document.getElementById('webcam-video');
+        const outputCanvas = document.getElementById('output-canvas');
+        const canvasCtx = outputCanvas.getContext('2d');
+        const cameraOverlay = document.getElementById('camera-overlay');
+        const cameraMsg = document.getElementById('camera-msg');
+        const btnRetryCam = document.getElementById('btn-retry-cam');
+        const statusDot = document.getElementById('status-dot');
+        const gestureBadge = document.getElementById('gesture-badge');
+        const telemetryMode = document.getElementById('telemetry-mode');
+        const telemetryScale = document.getElementById('telemetry-scale');
+        const telemetryRot = document.getElementById('telemetry-rot');
+        const btnWireframe = document.getElementById('btn-wireframe');
+        const btnLabels = document.getElementById('btn-labels');
+        const btnAutoRotate = document.getElementById('btn-autorotate');
+        const btnReset = document.getElementById('btn-reset');
+        const shapeSelect = document.getElementById('shape-select');
+        const btnToggleInfo = document.getElementById('btn-toggle-info');
+        const geoDetails = document.getElementById('geo-details');
+        const geoTitle = document.getElementById('geo-title');
+        const geoSisi = document.getElementById('geo-sisi');
+        const geoRusuk = document.getElementById('geo-rusuk');
+        const geoSudut = document.getElementById('geo-sudut');
+        const geoVol = document.getElementById('geo-vol');
+        const geoArea = document.getElementById('geo-area');
+        const toastBox = document.getElementById('toast-box');
+        const toastText = document.getElementById('toast-text');
+
+        let toastTimeout = null;
+        function showToast(message, bgClass = 'bg-purple-600/90') {
+            toastText.textContent = message;
+            toastText.className = `px-4 py-2 rounded-xl ${bgClass} text-white text-xs sm:text-sm font-semibold shadow-lg backdrop-blur-md border border-white/20`;
+            toastBox.classList.remove('opacity-0');
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toastBox.classList.add('opacity-0');
+            }, 1800);
+        }
+
+        /**
+         * ============================================================================
+         * 2. THREE.JS 3D SCENE, BANGUN RUANG & VERTEX LABELS
+         * ============================================================================
+         */
+        let scene, camera, renderer, shapeGroup, currentMesh, edgeLines;
+        let activeMaterials = [];
+        let vertexSprites = [];
+
+        function initThreeJS() {
+            // Scene setup with subtle dark slate background
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x090d16);
+
+            // Perspective Camera
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 0, 7.8);
+
+            // WebGL Renderer with antialiasing
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            renderer.domElement.id = 'three-canvas';
+            container.appendChild(renderer.domElement);
+
+            // Even Lighting Setup (Ambient + Hemisphere + Multi-directional lights)
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.72);
+            scene.add(ambientLight);
+
+            const hemiLight = new THREE.HemisphereLight(0xffffff, 0x334155, 0.55);
+            hemiLight.position.set(0, 10, 0);
+            scene.add(hemiLight);
+
+            const dirLight1 = new THREE.DirectionalLight(0xffffff, 0.45);
+            dirLight1.position.set(5, 8, 7);
+            scene.add(dirLight1);
+
+            const dirLight2 = new THREE.DirectionalLight(0xffffff, 0.35);
+            dirLight2.position.set(-6, -5, -5);
+            scene.add(dirLight2);
+
+            // Subtle Grid Floor for spatial depth reference
+            const gridHelper = new THREE.GridHelper(16, 16, 0x1e293b, 0x111827);
+            gridHelper.position.y = -3.2;
+            scene.add(gridHelper);
+
+            // Parent Group for Bangun Ruang + Edges + Corner Labels
+            shapeGroup = new THREE.Group();
+            scene.add(shapeGroup);
+
+            // Build initial shape (Kubus)
+            buildShape(STATE.currentShape);
+
+            // Mouse / Touch Fallback Controls
+            setupPointerFallback(renderer.domElement);
+
+            // Handle Window Resizing
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function createStandardMaterial(hexColor) {
+            return new THREE.MeshStandardMaterial({
+                color: hexColor,
+                roughness: 0.35,
+                metalness: 0.12,
+                wireframe: STATE.isWireframe,
+                polygonOffset: true,
+                polygonOffsetFactor: 1,
+                polygonOffsetUnits: 1
+            });
+        }
+
+        /**
+         * Builds the selected 3D Bangun Ruang with multi-colored faces, crisp edges, and vertex labels
+         */
+        function buildShape(shapeKey) {
+            // Clear existing mesh, edges, and sprites
+            while (shapeGroup.children.length > 0) {
+                const child = shapeGroup.children[0];
+                shapeGroup.remove(child);
+                if (child.geometry) child.geometry.dispose();
+            }
+            activeMaterials.forEach(mat => mat.dispose());
+            activeMaterials = [];
+            vertexSprites = [];
+
+            const palette = [
+                0xef4444, // Red
+                0xf97316, // Orange
+                0xeab308, // Yellow
+                0x22c55e, // Green
+                0x3b82f6, // Blue
+                0xa855f7  // Purple
+            ];
+
+            let geometry;
+            let materialOrArray;
+
+            if (shapeKey === 'kubus') {
+                geometry = new THREE.BoxGeometry(2.4, 2.4, 2.4);
+                activeMaterials = palette.map(hex => createStandardMaterial(hex));
+                materialOrArray = activeMaterials;
+            } else if (shapeKey === 'balok') {
+                geometry = new THREE.BoxGeometry(3.4, 2.0, 2.2);
+                activeMaterials = palette.map(hex => createStandardMaterial(hex));
+                materialOrArray = activeMaterials;
+            } else if (shapeKey === 'limas') {
+                // 4-sided pyramid (ConeGeometry with 4 radial segments rotated 45 deg)
+                geometry = new THREE.ConeGeometry(1.84, 2.6, 4, 1);
+                geometry.rotateY(Math.PI / 4);
+                activeMaterials = [
+                    createStandardMaterial(0x3b82f6), // Lateral faces (Blue)
+                    createStandardMaterial(0x22c55e)  // Base face (Green)
+                ];
+                materialOrArray = activeMaterials;
+            } else if (shapeKey === 'prisma') {
+                // Triangular prism (CylinderGeometry with 3 radial segments rotated so length runs along Z)
+                geometry = new THREE.CylinderGeometry(1.5, 1.5, 2.6, 3, 1);
+                geometry.rotateX(Math.PI / 2);
+                activeMaterials = [
+                    createStandardMaterial(0xf97316), // Rectangular sides (Orange)
+                    createStandardMaterial(0xeab308), // Front triangle (Yellow)
+                    createStandardMaterial(0xa855f7)  // Back triangle (Purple)
+                ];
+                materialOrArray = activeMaterials;
+            } else if (shapeKey === 'tabung') {
+                geometry = new THREE.CylinderGeometry(1.15, 1.15, 2.7, 36, 1);
+                activeMaterials = [
+                    createStandardMaterial(0x3b82f6), // Curved side (Blue)
+                    createStandardMaterial(0xef4444), // Top circle (Red)
+                    createStandardMaterial(0x22c55e)  // Bottom circle (Green)
+                ];
+                materialOrArray = activeMaterials;
+            } else if (shapeKey === 'kerucut') {
+                geometry = new THREE.ConeGeometry(1.3, 2.7, 36, 1);
+                activeMaterials = [
+                    createStandardMaterial(0xa855f7), // Cone mantle (Purple)
+                    createStandardMaterial(0xeab308)  // Circular base (Yellow)
+                ];
+                materialOrArray = activeMaterials;
+            } else if (shapeKey === 'bola') {
+                geometry = new THREE.SphereGeometry(1.45, 28, 20);
+                const mat = createStandardMaterial(0x06b6d4); // Cyan-Blue Sphere
+                activeMaterials = [mat];
+                materialOrArray = mat;
+            }
+
+            currentMesh = new THREE.Mesh(geometry, materialOrArray);
+            shapeGroup.add(currentMesh);
+
+            // Crisp Edge Outline
+            const edgesGeo = new THREE.EdgesGeometry(geometry, shapeKey === 'bola' ? 12 : 15);
+            const edgesMat = new THREE.LineBasicMaterial({
+                color: STATE.isWireframe ? 0x38bdf8 : 0xffffff,
+                transparent: true,
+                opacity: STATE.isWireframe ? 0.85 : 0.45
+            });
+            edgeLines = new THREE.LineSegments(edgesGeo, edgesMat);
+            shapeGroup.add(edgeLines);
+
+            // Create 3D Text Labels for vertices/key points
+            const info = SHAPES_DATA[shapeKey];
+            createVertexLabels(info.vertices);
+
+            // Update Geometry Info Card UI
+            geoTitle.textContent = info.title;
+            geoSisi.textContent = info.sisi;
+            geoRusuk.textContent = info.rusuk;
+            geoSudut.textContent = info.sudut;
+            geoVol.textContent = info.volume;
+            geoArea.textContent = info.area;
+        }
+
+        /**
+         * Creates crisp 3D billboard text sprites at the shape's vertices/key points
+         */
+        function createVertexLabels(verticesList) {
+            verticesList.forEach(({ label, pos }) => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 128;
+                canvas.height = 128;
+                const ctx = canvas.getContext('2d');
+
+                // Draw circular badge background
+                ctx.beginPath();
+                ctx.arc(64, 64, 48, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+                ctx.fill();
+                ctx.lineWidth = 5;
+                ctx.strokeStyle = '#38bdf8';
+                ctx.stroke();
+
+                // Draw vertex letter
+                ctx.fillStyle = '#f8fafc';
+                ctx.font = 'bold 50px "JetBrains Mono", monospace';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(label, 64, 68);
+
+                const texture = new THREE.CanvasTexture(canvas);
+                const spriteMaterial = new THREE.SpriteMaterial({
+                    map: texture,
+                    transparent: true,
+                    depthTest: false
+                });
+                const sprite = new THREE.Sprite(spriteMaterial);
+
+                // Offset slightly outward from each corner for clear readability
+                const offsetFactor = 1.16;
+                sprite.position.set(
+                    pos[0] * offsetFactor,
+                    pos[1] * offsetFactor,
+                    pos[2] * offsetFactor
+                );
+                sprite.scale.set(0.42, 0.42, 1);
+                sprite.visible = STATE.showLabels;
+
+                shapeGroup.add(sprite);
+                vertexSprites.push(sprite);
+            });
+        }
+
+        function toggleWireframeMode(forceImmediate = false) {
+            const now = performance.now();
+            if (!forceImmediate && (now - STATE.lastWireframeToggleTime < STATE.wireframeDebounceMs)) {
+                return; // Debounce active (1-second cooldown) for gesture stability
+            }
+            STATE.lastWireframeToggleTime = now;
+            STATE.isWireframe = !STATE.isWireframe;
+
+            activeMaterials.forEach(mat => {
+                mat.wireframe = STATE.isWireframe;
+            });
+
+            // Enhance edge visibility in wireframe mode
+            edgeLines.material.opacity = STATE.isWireframe ? 0.85 : 0.45;
+            edgeLines.material.color.setHex(STATE.isWireframe ? 0x38bdf8 : 0xffffff);
+
+            telemetryMode.textContent = STATE.isWireframe ? 'WIREFRAME' : 'SOLID';
+            telemetryMode.className = STATE.isWireframe ? 'font-bold text-purple-400' : 'font-bold text-sky-400';
+
+            showToast(
+                STATE.isWireframe ? 'Wireframe Mode: ON' : 'Solid Mode: ON',
+                STATE.isWireframe ? 'bg-purple-600/90' : 'bg-sky-600/90'
+            );
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function setupPointerFallback(domElement) {
+            // Mouse Drag to Rotate
+            domElement.addEventListener('mousedown', (e) => {
+                if (e.button !== 0) return; // Left-click drag
+                STATE.isMouseDragging = true;
+                STATE.prevMouseX = e.clientX;
+                STATE.prevMouseY = e.clientY;
+            });
+            window.addEventListener('mouseup', () => {
+                STATE.isMouseDragging = false;
+            });
+            window.addEventListener('mousemove', (e) => {
+                if (!STATE.isMouseDragging) return;
+                const deltaX = e.clientX - STATE.prevMouseX;
+                const deltaY = e.clientY - STATE.prevMouseY;
+                STATE.targetRotY += deltaX * 0.01;
+                STATE.targetRotX += deltaY * 0.01;
+                STATE.prevMouseX = e.clientX;
+                STATE.prevMouseY = e.clientY;
+            });
+
+            // Mouse Wheel to Zoom
+            domElement.addEventListener('wheel', (e) => {
+                e.preventDefault();
+                STATE.targetScale = Math.min(2.6, Math.max(0.4, STATE.targetScale - e.deltaY * 0.001));
+            }, { passive: false });
+
+            // Double-click or Right-click on canvas to toggle Wireframe/Solid immediately
+            domElement.addEventListener('dblclick', () => {
+                toggleWireframeMode(true);
+            });
+            domElement.addEventListener('contextmenu', (e) => {
+                e.preventDefault();
+                toggleWireframeMode(true);
+            });
+
+            // Touch Drag & Pinch-to-Zoom Support for Mobile/Tablet
+            let initialPinchDist = null;
+            let initialPinchScale = 1.0;
+
+            domElement.addEventListener('touchstart', (e) => {
+                if (e.touches.length === 1) {
+                    STATE.isMouseDragging = true;
+                    STATE.prevMouseX = e.touches[0].clientX;
+                    STATE.prevMouseY = e.touches[0].clientY;
+                } else if (e.touches.length === 2) {
+                    STATE.isMouseDragging = false;
+                    initialPinchDist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                    initialPinchScale = STATE.targetScale;
+                }
+            }, { passive: true });
+
+            domElement.addEventListener('touchmove', (e) => {
+                if (e.touches.length === 1 && STATE.isMouseDragging) {
+                    const deltaX = e.touches[0].clientX - STATE.prevMouseX;
+                    const deltaY = e.touches[0].clientY - STATE.prevMouseY;
+                    STATE.targetRotY += deltaX * 0.01;
+                    STATE.targetRotX += deltaY * 0.01;
+                    STATE.prevMouseX = e.touches[0].clientX;
+                    STATE.prevMouseY = e.touches[0].clientY;
+                } else if (e.touches.length === 2 && initialPinchDist) {
+                    const currentDist = Math.hypot(
+                        e.touches[0].clientX - e.touches[1].clientX,
+                        e.touches[0].clientY - e.touches[1].clientY
+                    );
+                    const scaleFactor = currentDist / initialPinchDist;
+                    STATE.targetScale = Math.min(2.6, Math.max(0.4, initialPinchScale * scaleFactor));
+                }
+            }, { passive: true });
+
+            domElement.addEventListener('touchend', () => {
+                STATE.isMouseDragging = false;
+                initialPinchDist = null;
+            });
+        }
+
+        btnWireframe.addEventListener('click', () => {
+            toggleWireframeMode(true);
+        });
+
+        btnLabels.addEventListener('click', () => {
+            STATE.showLabels = !STATE.showLabels;
+            vertexSprites.forEach(s => { s.visible = STATE.showLabels; });
+            btnLabels.textContent = STATE.showLabels ? 'Titik Sudut: ON' : 'Titik Sudut: OFF';
+            btnLabels.className = STATE.showLabels
+                ? 'py-1.5 px-2.5 rounded-lg bg-sky-600/85 hover:bg-sky-500 text-white text-xs font-semibold transition cursor-pointer'
+                : 'py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer';
+        });
+
+        btnAutoRotate.addEventListener('click', () => {
+            STATE.autoRotate = !STATE.autoRotate;
+            btnAutoRotate.textContent = STATE.autoRotate ? 'Auto-Putar: ON' : 'Auto-Putar: OFF';
+            btnAutoRotate.className = STATE.autoRotate
+                ? 'py-1.5 px-2.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer'
+                : 'py-1.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition cursor-pointer';
+        });
+
+        btnReset.addEventListener('click', () => {
+            STATE.targetRotX = 0.45;
+            STATE.targetRotY = 0.65;
+            STATE.targetScale = 1.0;
+            showToast('View Reset', 'bg-slate-700/90');
+        });
+
+        shapeSelect.addEventListener('change', (e) => {
+            STATE.currentShape = e.target.value;
+            buildShape(STATE.currentShape);
+            showToast(`Bangun Ruang: ${SHAPES_DATA[STATE.currentShape].title}`, 'bg-sky-600/90');
+        });
+
+        let isInfoVisible = true;
+        btnToggleInfo.addEventListener('click', () => {
+            isInfoVisible = !isInfoVisible;
+            geoDetails.classList.toggle('hidden', !isInfoVisible);
+            btnToggleInfo.textContent = isInfoVisible ? 'Sembunyikan' : 'Tampilkan';
+        });
+
+        /**
+         * ============================================================================
+         * 3. MEDIAPIPE HANDS SETUP & GESTURE RECOGNITION
+         * ============================================================================
+         */
+        function distance2D(p1, p2) {
+            return Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        }
+
+        /**
+         * Classifies hand landmarks into:
+         * - 'THUMBS_UP'
+         * - 'PINCH'
+         * - 'OPEN_PALM'
+         */
+        function detectGesture(landmarks) {
+            const wrist = landmarks[0];
+            const thumbTip = landmarks[4];
+            const thumbIP = landmarks[3];
+            const thumbMCP = landmarks[2];
+
+            const indexMCP = landmarks[5];
+            const indexPIP = landmarks[6];
+            const indexTip = landmarks[8];
+
+            const middleMCP = landmarks[9];
+            const middlePIP = landmarks[10];
+            const middleTip = landmarks[12];
+
+            const ringPIP = landmarks[14];
+            const ringTip = landmarks[16];
+
+            const pinkyPIP = landmarks[18];
+            const pinkyTip = landmarks[20];
+
+            // Hand size reference (distance from wrist to middle finger knuckle)
+            const palmScale = distance2D(wrist, middleMCP) || 0.1;
+
+            // Check which fingers are extended (tip further from wrist than PIP joint)
+            const isIndexExtended  = distance2D(wrist, indexTip)  > distance2D(wrist, indexPIP) * 1.12;
+            const isMiddleExtended = distance2D(wrist, middleTip) > distance2D(wrist, middlePIP) * 1.12;
+            const isRingExtended   = distance2D(wrist, ringTip)   > distance2D(wrist, ringPIP) * 1.12;
+            const isPinkyExtended  = distance2D(wrist, pinkyTip)  > distance2D(wrist, pinkyPIP) * 1.12;
+
+            // 1. THUMBS UP DETECTION:
+            // Thumb tip is significantly higher (smaller Y) than thumb IP & index MCP,
+            // while Index, Middle, Ring, and Pinky fingers are curled inward.
+            const isThumbPointingUp = (thumbTip.y < thumbIP.y - 0.03) && (thumbTip.y < indexMCP.y - 0.04);
+            const areOtherFingersCurled = !isIndexExtended && !isMiddleExtended && !isRingExtended && !isPinkyExtended;
+
+            if (isThumbPointingUp && areOtherFingersCurled) {
+                return { type: 'THUMBS_UP', pinchRatio: 0 };
+            }
+
+            // 2. PINCH / ZOOM DETECTION:
+            // Measure normalized distance between Thumb Tip (4) and Index Tip (8).
+            // When middle/ring/pinky are either curled or user intentionally brings thumb & index close/apart in a pinch pose:
+            const pinchDist = distance2D(thumbTip, indexTip);
+            const normalizedPinch = pinchDist / palmScale;
+
+            // If thumb and index are pinching close together (or in a clear two-finger zoom gesture while other fingers are curled)
+            const isTwoFingerZoomPose = !isMiddleExtended && !isRingExtended && !isPinkyExtended;
+            if (normalizedPinch < 0.42 || isTwoFingerZoomPose) {
+                return { type: 'PINCH', pinchRatio: normalizedPinch };
+            }
+
+            // 3. OPEN PALM DETECTION:
+            // At least 3 fingers extended -> Use palm center to rotate the 3D cube
+            const extendedCount = [isIndexExtended, isMiddleExtended, isRingExtended, isPinkyExtended].filter(Boolean).length;
+            if (extendedCount >= 3) {
+                return { type: 'OPEN_PALM', pinchRatio: normalizedPinch };
+            }
+
+            return { type: 'NEUTRAL', pinchRatio: normalizedPinch };
+        }
+
+        function onHandsResults(results) {
+            // Sync canvas resolution with video feed
+            if (videoElement.videoWidth && outputCanvas.width !== videoElement.videoWidth) {
+                outputCanvas.width = videoElement.videoWidth;
+                outputCanvas.height = videoElement.videoHeight;
+            }
+
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, outputCanvas.width, outputCanvas.height);
+
+            // Draw the webcam frame onto the PiP canvas
+            if (results.image) {
+                canvasCtx.drawImage(results.image, 0, 0, outputCanvas.width, outputCanvas.height);
+            }
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                STATE.handDetected = true;
+                const landmarks = results.multiHandLandmarks[0];
+
+                // Draw hand skeleton connectors and joint nodes
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {
+                    color: '#38bdf8',
+                    lineWidth: 3
+                });
+                drawLandmarks(canvasCtx, landmarks, {
+                    color: '#f43f5e',
+                    fillColor: '#ffffff',
+                    lineWidth: 1.5,
+                    radius: 3.5
+                });
+
+                // Recognize Gesture
+                const gesture = detectGesture(landmarks);
+                STATE.activeGesture = gesture.type;
+
+                // Palm Center approximation (average of Wrist[0], IndexMCP[5], MiddleMCP[9], PinkyMCP[17])
+                const palmX = (landmarks[0].x + landmarks[5].x + landmarks[9].x + landmarks[17].x) / 4;
+                const palmY = (landmarks[0].y + landmarks[5].y + landmarks[9].y + landmarks[17].y) / 4;
+
+                if (gesture.type === 'THUMBS_UP') {
+                    updateBadge('👍 Thumbs Up (Toggle Wireframe)', 'bg-purple-500/20 border-purple-400 text-purple-300');
+                    toggleWireframeMode();
+                } else if (gesture.type === 'PINCH') {
+                    updateBadge('🤏 Pinch (Zooming)', 'bg-emerald-500/20 border-emerald-400 text-emerald-300');
+
+                    // Draw visual pinch line between Thumb Tip (4) and Index Tip (8)
+                    const tTip = landmarks[4];
+                    const iTip = landmarks[8];
+                    canvasCtx.beginPath();
+                    canvasCtx.moveTo(tTip.x * outputCanvas.width, tTip.y * outputCanvas.height);
+                    canvasCtx.lineTo(iTip.x * outputCanvas.width, iTip.y * outputCanvas.height);
+                    canvasCtx.strokeStyle = '#10b981';
+                    canvasCtx.lineWidth = 5;
+                    canvasCtx.stroke();
+
+                    // Map normalized pinch ratio (~0.15 to ~1.35) to Cube Scale (0.45x to 2.4x)
+                    const clampedRatio = Math.min(1.4, Math.max(0.15, gesture.pinchRatio));
+                    const mappedScale = 0.45 + ((clampedRatio - 0.15) / 1.25) * 1.95;
+                    STATE.targetScale = mappedScale;
+
+                } else if (gesture.type === 'OPEN_PALM') {
+                    updateBadge('✋ Open Hand (Rotating)', 'bg-sky-500/20 border-sky-400 text-sky-300');
+
+                    // Highlight palm center on overlay
+                    canvasCtx.beginPath();
+                    canvasCtx.arc(palmX * outputCanvas.width, palmY * outputCanvas.height, 8, 0, Math.PI * 2);
+                    canvasCtx.fillStyle = '#38bdf8';
+                    canvasCtx.fill();
+
+                    // Map normalized 2D camera palm coordinates [0..1] to 3D rotation angles
+                    // Invert horizontal X because webcam is mirrored for intuitive control
+                    const normX = (0.5 - palmX) * 2; // -1 to +1
+                    const normY = (palmY - 0.5) * 2; // -1 to +1
+
+                    STATE.targetRotY = normX * Math.PI * 1.35;
+                    STATE.targetRotX = normY * Math.PI * 1.1;
+                } else {
+                    updateBadge('Hand Detected', 'bg-slate-800 border-slate-600 text-slate-200');
+                }
+            } else {
+                STATE.handDetected = false;
+                STATE.activeGesture = 'None';
+                updateBadge('Show Hand to Webcam', 'bg-slate-800/90 border-slate-700 text-slate-400');
+            }
+
+            canvasCtx.restore();
+        }
+
+        function updateBadge(text, classes) {
+            gestureBadge.textContent = text;
+            gestureBadge.className = `px-3 py-1 rounded-full text-xs font-semibold border shrink-0 transition-colors ${classes}`;
+        }
+
+        /**
+         * ============================================================================
+         * 4. WEBCAM & MEDIAPIPE INITIALIZATION WITH PERMISSION HANDLING
+         * ============================================================================
+         */
+        let handsInstance = null;
+        let activeMediaStream = null;
+        let isTrackingLoopRunning = false;
+        let isProcessingFrame = false;
+
+        async function processVideoFrame() {
+            if (!isTrackingLoopRunning) return;
+
+            if (!isProcessingFrame && videoElement.readyState >= 2 && handsInstance && !videoElement.paused && !videoElement.ended) {
+                isProcessingFrame = true;
+                try {
+                    await handsInstance.send({ image: videoElement });
+                } catch (frameErr) {
+                    console.warn('Frame processing skipped:', frameErr);
+                } finally {
+                    isProcessingFrame = false;
+                }
+            }
+            requestAnimationFrame(processVideoFrame);
+        }
+
+        /**
+         * Wraps getUserMedia in an explicit race timeout so a hung hardware driver
+         * fails fast and moves to the next available camera or constraint set.
+         */
+        function getUserMediaWithTimeout(constraints, timeoutMs = 8000) {
+            return new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    reject(new Error('Timeout starting video source'));
+                }, timeoutMs);
+
+                navigator.mediaDevices.getUserMedia(constraints)
+                    .then((stream) => {
+                        clearTimeout(timer);
+                        resolve(stream);
+                    })
+                    .catch((err) => {
+                        clearTimeout(timer);
+                        reject(err);
+                    });
+            });
+        }
+
+        async function getResilientCameraStream() {
+            // Ordered list of camera constraint attempts for maximum compatibility
+            const constraintAttempts = [
+                { video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }, audio: false },
+                { video: { facingMode: 'user' }, audio: false },
+                { video: true, audio: false }
+            ];
+
+            try {
+                if (navigator.mediaDevices.enumerateDevices) {
+                    const devices = await navigator.mediaDevices.enumerateDevices();
+                    const videoDevices = devices.filter(d => d.kind === 'videoinput' && d.deviceId);
+                    for (const device of videoDevices) {
+                        constraintAttempts.push({
+                            video: { deviceId: { exact: device.deviceId } },
+                            audio: false
+                        });
+                    }
+                }
+            } catch (enumErr) {
+                console.warn('Could not enumerate video devices:', enumErr);
+            }
+
+            let lastError = null;
+            for (const constraints of constraintAttempts) {
+                try {
+                    return await getUserMediaWithTimeout(constraints, 8000);
+                } catch (err) {
+                    lastError = err;
+                    // If the user explicitly denied permission, abort immediately
+                    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+                        throw err;
+                    }
+                }
+            }
+            throw lastError || new Error('Timeout starting video source');
+        }
+
+        async function startHandTracking() {
+            cameraOverlay.classList.remove('hidden');
+            btnRetryCam.classList.add('hidden');
+            cameraMsg.textContent = 'Requesting Camera Access...';
+
+            try {
+                // Verify browser support
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error('Webcam API not supported in this browser.');
+                }
+
+                // Stop any existing stream before requesting a new one (prevents hardware lock timeouts)
+                if (activeMediaStream) {
+                    activeMediaStream.getTracks().forEach(track => track.stop());
+                    activeMediaStream = null;
+                }
+
+                // Acquire camera stream with timeout and multi-device fallback
+                activeMediaStream = await getResilientCameraStream();
+                videoElement.srcObject = activeMediaStream;
+                videoElement.muted = true;
+                videoElement.autoplay = true;
+                videoElement.setAttribute('playsinline', 'true');
+
+                // Wait for video metadata to load before playing
+                await new Promise((resolve, reject) => {
+                    if (videoElement.readyState >= 1) {
+                        resolve();
+                        return;
+                    }
+                    const timeoutId = setTimeout(() => reject(new Error('Timeout starting video source')), 8000);
+                    videoElement.onloadedmetadata = () => {
+                        clearTimeout(timeoutId);
+                        resolve();
+                    };
+                });
+
+                await videoElement.play();
+
+                // Initialize MediaPipe Hands if not already created
+                if (!handsInstance) {
+                    handsInstance = new Hands({
+                        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                    });
+
+                    handsInstance.setOptions({
+                        maxNumHands: 1,
+                        modelComplexity: 1,
+                        minDetectionConfidence: 0.65,
+                        minTrackingConfidence: 0.6
+                    });
+
+                    handsInstance.onResults(onHandsResults);
+                }
+
+                // Start the frame processing loop
+                if (!isTrackingLoopRunning) {
+                    isTrackingLoopRunning = true;
+                    requestAnimationFrame(processVideoFrame);
+                }
+
+                // Hide permission overlay once camera stream starts
+                cameraOverlay.classList.add('hidden');
+                statusDot.className = 'w-3 h-3 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399] shrink-0';
+                updateBadge('Webcam Active — Show Hand or Drag Mouse', 'bg-slate-800/90 border-slate-700 text-slate-200');
+
+            } catch (err) {
+                console.warn('Camera initialization notice:', err.message || err);
+                statusDot.className = 'w-3 h-3 rounded-full bg-amber-400 shrink-0';
+                updateBadge('Mouse Control Active (Click Enable Camera for Webcam)', 'bg-amber-500/20 border-amber-500/50 text-amber-200');
+
+                if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+                    cameraMsg.textContent = 'Akses kamera ditolak. Izinkan kamera di browser atau gunakan mouse (drag & scroll) untuk memutar kubus.';
+                } else if (err.name === 'NotReadableError' || (err.message && err.message.includes('Timeout'))) {
+                    cameraMsg.textContent = 'Kamera sedang sibuk atau lambat merespons. Tutup aplikasi video lain lalu klik Enable Camera, atau gunakan mouse.';
+                } else {
+                    cameraMsg.textContent = 'Webcam tidak terdeteksi. Gunakan mouse (drag, scroll, double-click) untuk mengendalikan kubus.';
+                }
+                btnRetryCam.classList.remove('hidden');
+            }
+        }
+
+        // Clean up camera hardware tracks on page unload
+        window.addEventListener('beforeunload', () => {
+            isTrackingLoopRunning = false;
+            if (activeMediaStream) {
+                activeMediaStream.getTracks().forEach(track => track.stop());
+            }
+        });
+
+        btnRetryCam.addEventListener('click', startHandTracking);
+
+        /**
+         * ============================================================================
+         * 5. MAIN 60FPS ANIMATION LOOP
+         * ============================================================================
+         */
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Smooth interpolation (LERP) for fluid, jitter-free 3D motion
+            const lerpFactor = 0.12;
+            STATE.currentRotX += (STATE.targetRotX - STATE.currentRotX) * lerpFactor;
+            STATE.currentRotY += (STATE.targetRotY - STATE.currentRotY) * lerpFactor;
+            STATE.currentScale += (STATE.targetScale - STATE.currentScale) * lerpFactor;
+
+            // Gentle idle rotation if enabled, no hand is detected, and user isn't dragging
+            if (STATE.autoRotate && !STATE.handDetected && !STATE.isMouseDragging) {
+                STATE.targetRotY += 0.0035;
+            }
+
+            if (shapeGroup) {
+                shapeGroup.rotation.x = STATE.currentRotX;
+                shapeGroup.rotation.y = STATE.currentRotY;
+                shapeGroup.scale.set(STATE.currentScale, STATE.currentScale, STATE.currentScale);
+            }
+
+            // Update Telemetry UI
+            telemetryScale.textContent = `${STATE.currentScale.toFixed(2)}x`;
+            const degX = Math.round((STATE.currentRotX * 180 / Math.PI) % 360);
+            const degY = Math.round((STATE.currentRotY * 180 / Math.PI) % 360);
+            telemetryRot.textContent = `${degX}°, ${degY}°`;
+
+            renderer.render(scene, camera);
+        }
+
+        // Bootstrap Application on Window Load
+        window.onload = function () {
+            initThreeJS();
+            animate();
+            startHandTracking();
+        };
+    </script>
+</body>
+</html>
